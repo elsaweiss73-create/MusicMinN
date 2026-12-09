@@ -112,5 +112,5 @@ public class MainActivity extends Activity {
     private void setStatus(String s){runOnUiThread(()->status.setText(s));}
     private boolean containsHebrew(String s){for(char c:s.toCharArray())if(c>='א'&&c<='ת')return true;return false;}
     private String safeName(String s){return s.replaceAll("[^a-zA-Z0-9א-ת _-]","").trim().replace(' ','_');}
-    private String encodePath(String s){try{return new URI(null,null,"/"+s,null).getRawPath().substring(1);}catch(Exception e){return s.replace(" ","%20");}}
+    private String encodePath(String s){return Uri.encode(s, "/");}
 }
