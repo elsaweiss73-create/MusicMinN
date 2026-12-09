@@ -69,9 +69,11 @@ public class MainActivity extends Activity {
                     JSONObject meta=getJson("https://archive.org/metadata/"+URLEncoder.encode(id,"UTF-8"));
                     JSONObject m=meta.optJSONObject("metadata");
                     String license=m==null?"":m.optString("licenseurl","");
-                    String low=license.toLowerCase(Locale.ROOT);
-                    if(!(low.contains("creativecommons.org") || low.contains("publicdomain"))) {
-                        skipped++; addStatus("דילוג — הרישיון לא מאומת: " + title); continue;
+                    if(m==null || !creatorIsExact(m.opt("creator"), artistFromQuery(q))) {
+                        skipped++; addStatus("דילוג — היוצר בפרטי ההקלטה אינו תואם בדיוק לחיפוש: " + title); continue;
+                    }
+                    if(!hasOpenLicense(license)) {
+                        skipped++; addStatus("דילוג — הרישיון לא מאומת בפרטי ההקלטה: " + title); continue;
                     }
                     JSONArray fs=meta.optJSONArray("files");
                     String mp3=null;
@@ -136,12 +138,33 @@ public class MainActivity extends Activity {
                 if(!containsNormalized(creators,artist)) continue;
                 if(!track.isEmpty() && !containsNormalized(title,track)) continue;
                 if(!hasOpenLicense(d.optString("licenseurl",""))) continue;
+                JSONObject full=getJson("https://archive.org/metadata/"+URLEncoder.encode(d.optString("identifier"),"UTF-8"));
+                JSONObject metadata=full.optJSONObject("metadata");
+                if(metadata==null || !creatorIsExact(metadata.opt("creator"),artist)) continue;
+                if(!hasOpenLicense(metadata.optString("licenseurl",""))) continue;
                 return d;
             }
         }
         return null;
     }
 
+    private String artistFromQuery(String input) {
+        int split=input.indexOf(" - ");
+        return split>0 ? input.substring(0,split).trim() : input.trim();
+    }
+    private boolean creatorIsExact(Object creator, String artist) {
+        if(creator==null || creator==JSONObject.NULL) return false;
+        String target=normalizeName(artist);
+        if(creator instanceof JSONArray) {
+            JSONArray a=(JSONArray)creator;
+            for(int i=0;i<a.length();i++) if(normalizeName(a.optString(i,"")).equals(target)) return true;
+            return false;
+        }
+        return normalizeName(String.valueOf(creator)).equals(target);
+    }
+    private String normalizeName(String s) {
+        return s.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").trim().replaceAll("\\s+"," ");
+    }
     private boolean hasOpenLicense(String license) {
         String low=license.toLowerCase(Locale.ROOT);
         return low.contains("creativecommons.org") || low.contains("publicdomain");
