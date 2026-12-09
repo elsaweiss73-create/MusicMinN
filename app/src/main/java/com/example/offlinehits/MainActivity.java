@@ -6,16 +6,19 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
-import android.view.ViewGroup;
+import android.view.Gravity;
 import android.widget.*;
 import org.json.*;
 import java.net.*;
 import java.io.*;
+import java.util.*;
 
 public class MainActivity extends Activity {
     private EditText songs;
     private TextView status;
     private Button start;
+    private final StringBuilder report = new StringBuilder();
+
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         LinearLayout root = new LinearLayout(this);
@@ -26,90 +29,130 @@ public class MainActivity extends Activity {
         heading.setTextSize(24);
         root.addView(heading);
         TextView hint = new TextView(this);
-        hint.setText("כתוב שיר בכל שורה. האפליקציה תחפש קבצים שמסומנים ברישיון המאפשר הורדה.");
+        hint.setText("כתוב בכל שורה אמן או 'אמן - שם השיר'. יורדו רק קבצים עם רישיון Creative Commons או נחלת הכלל.");
         root.addView(hint);
         songs = new EditText(this);
-        songs.setMinLines(8);
-        songs.setGravity( android.view.Gravity.TOP );
+        songs.setMinLines(7);
+        songs.setGravity(Gravity.TOP);
         songs.setHint("Artist - Song");
         songs.setText("Samantha Fox\nModern Talking\nSia\nAdele\nריטה\nשלמה ארצי");
         root.addView(songs, new LinearLayout.LayoutParams(-1,0,1));
         start = new Button(this);
         start.setText("חפש והורד");
         root.addView(start);
+        ScrollView scroll = new ScrollView(this);
         status = new TextView(this);
         status.setText("מוכן");
-        root.addView(status);
+        status.setTextIsSelectable(true);
+        scroll.addView(status);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         start.setOnClickListener(v -> begin());
     }
+
     private void begin() {
         start.setEnabled(false);
+        report.setLength(0);
+        status.setText("מתחיל חיפוש...");
         String[] lines = songs.getText().toString().split("\\r?\\n");
         new Thread(() -> {
-            int done=0;
+            int queued=0, skipped=0, errors=0;
             for (String raw: lines) {
                 String q=raw.trim();
                 if(q.isEmpty()) continue;
-                setStatus("מחפש: "+q);
+                addStatus("מחפש: " + q);
                 try {
                     JSONObject item=findItem(q);
-                    if(item==null) { setStatus("לא נמצאה התאמה מותרת: "+q); continue; }
+                    if(item==null) { skipped++; addStatus("לא נמצאה הקלטה מתאימה עם רישיון פתוח: " + q); continue; }
                     String id=item.optString("identifier");
+                    String title=item.optString("title", q);
                     JSONObject meta=getJson("https://archive.org/metadata/"+URLEncoder.encode(id,"UTF-8"));
                     JSONObject m=meta.optJSONObject("metadata");
                     String license=m==null?"":m.optString("licenseurl","");
-                    if(!(license.toLowerCase().contains("creativecommons.org") || license.toLowerCase().contains("publicdomain"))) {
-                        setStatus("דילוג — לא נמצא רישיון מתאים: "+q); continue;
+                    String low=license.toLowerCase(Locale.ROOT);
+                    if(!(low.contains("creativecommons.org") || low.contains("publicdomain"))) {
+                        skipped++; addStatus("דילוג — הרישיון לא מאומת: " + title); continue;
                     }
                     JSONArray fs=meta.optJSONArray("files");
                     String mp3=null;
                     if(fs!=null) for(int i=0;i<fs.length();i++){
-                        JSONObject f=fs.optJSONObject(i);
-                        if(f==null) continue;
-                        String name=f.optString("name","");
-                        if(name.toLowerCase().endsWith(".mp3") && !name.contains("_meta") && !name.contains("_files")) { mp3=name; break; }
+                        JSONObject file=fs.optJSONObject(i);
+                        if(file==null) continue;
+                        String name=file.optString("name","");
+                        String format=file.optString("format","");
+                        if(name.toLowerCase(Locale.ROOT).endsWith(".mp3") &&
+                           !name.contains("_meta") && !name.contains("_files") &&
+                           !file.optBoolean("private",false)) { mp3=name; break; }
                     }
-                    if(mp3==null){setStatus("אין קובץ MP3: "+q);continue;}
+                    if(mp3==null){skipped++; addStatus("נמצאה רשומה אך אין בה קובץ MP3: " + title); continue;}
                     String url="https://archive.org/download/"+URLEncoder.encode(id,"UTF-8")+"/"+encodePath(mp3);
                     String folder=containsHebrew(q)?"Music/OfflineHits/עברית":"Music/OfflineHits/English";
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url));
-                    req.setTitle(q);
-                    req.setDescription("OfflineHits");
+                    req.setTitle(title);
+                    req.setDescription("OfflineHits — " + license);
+                    req.setMimeType("audio/mpeg");
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setDestinationInExternalPublicDir(folder, safeName(q)+".mp3");
-                    ((DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(req);
-                    done++;
-                    setStatus("נוסף להורדה: "+q);
-                } catch(Exception e) { setStatus("שגיאה ב-"+q+": "+e.getMessage()); }
+                    req.setDestinationInExternalPublicDir(folder, safeName(title)+".mp3");
+                    long downloadId=((DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(req);
+                    queued++;
+                    addStatus("נשלח למנהל ההורדות (מספר " + downloadId + "): " + title);
+                } catch(Exception e) {
+                    errors++;
+                    addStatus("שגיאה ב-" + q + ": " + e.getClass().getSimpleName() + " — " + e.getMessage());
+                }
             }
-            final int count=done;
-            runOnUiThread(() -> {status.setText("הסתיים. נוספו "+count+" הורדות."); start.setEnabled(true);});
+            final int qn=queued, sn=skipped, en=errors;
+            runOnUiThread(() -> {
+                addStatus("סיום חיפוש. נשלחו להורדה: " + qn + " | דולגו: " + sn + " | שגיאות: " + en);
+                addStatus("שים לב: 'נשלח להורדה' אינו אישור שהקובץ כבר הושלם. בדוק גם את התראות/מנהל ההורדות.");
+                start.setEnabled(true);
+            });
         }).start();
     }
-    private JSONObject findItem(String q) throws Exception {
-        String url="https://archive.org/advancedsearch.php?q="+URLEncoder.encode("title:"+q+" AND mediatype:audio","UTF-8")+"&fl[]=identifier&fl[]=title&rows=5&page=1&output=json";
-        JSONObject data=getJson(url).getJSONObject("response");
-        JSONArray docs=data.getJSONArray("docs");
-        for(int i=0;i<docs.length();i++){
-            JSONObject d=docs.getJSONObject(i);
-            JSONObject meta=getJson("https://archive.org/metadata/"+URLEncoder.encode(d.optString("identifier"),"UTF-8"));
-            JSONObject m=meta.optJSONObject("metadata");
-            String l=m==null?"":m.optString("licenseurl","");
-            if(l.toLowerCase().contains("creativecommons.org") || l.toLowerCase().contains("publicdomain")) return d;
+
+    private JSONObject findItem(String input) throws Exception {
+        String artist=input, track=input;
+        int split=input.indexOf(" - ");
+        if(split>0 && split<input.length()-3) {
+            artist=input.substring(0,split).trim();
+            track=input.substring(split+3).trim();
+        }
+        ArrayList<String> queries=new ArrayList<>();
+        if(!track.equals(input)) queries.add("title:\"" + escapeQuery(track) + "\" AND mediatype:audio AND licenseurl:http*");
+        queries.add("title:\"" + escapeQuery(input) + "\" AND mediatype:audio AND licenseurl:http*");
+        queries.add("creator:\"" + escapeQuery(artist) + "\" AND mediatype:audio AND licenseurl:http*");
+        for(String query:queries) {
+            String url="https://archive.org/advancedsearch.php?q="+URLEncoder.encode(query,"UTF-8")+
+                "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&rows=20&start=0&output=json";
+            JSONObject response=getJson(url).getJSONObject("response");
+            JSONArray docs=response.optJSONArray("docs");
+            if(docs==null) continue;
+            for(int i=0;i<docs.length();i++) {
+                JSONObject d=docs.optJSONObject(i);
+                if(d!=null && !d.optString("identifier","").isEmpty()) return d;
+            }
         }
         return null;
     }
+
+    private String escapeQuery(String s) {
+        return s.replace("\\"," ").replace("\""," ").replace(":"," ");
+    }
     private JSONObject getJson(String s) throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(s).openConnection();
-        c.setConnectTimeout(15000); c.setReadTimeout(20000);
-        c.setRequestProperty("User-Agent","OfflineHits/1.0");
+        c.setConnectTimeout(15000); c.setReadTimeout(25000);
+        c.setRequestProperty("User-Agent","OfflineHits/1.1");
         try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] b=new byte[8192]; int n; while((n=in.read(b))!=-1) out.write(b,0,n);
             return new JSONObject(out.toString("UTF-8"));
         } finally { c.disconnect(); }
     }
-    private void setStatus(String s){runOnUiThread(()->status.setText(s));}
+    private void addStatus(String s) {
+        runOnUiThread(() -> {
+            report.append(s).append("\\n");
+            status.setText(report.toString());
+        });
+    }
     private boolean containsHebrew(String s){for(char c:s.toCharArray())if(c>='א'&&c<='ת')return true;return false;}
     private String safeName(String s){return s.replaceAll("[^a-zA-Z0-9א-ת _-]","").trim().replace(' ','_');}
     private String encodePath(String s){return Uri.encode(s, "/");}
