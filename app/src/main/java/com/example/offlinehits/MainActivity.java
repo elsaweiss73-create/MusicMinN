@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
         try (Cursor c = getContentResolver().query(source, new String[]{"_display_name"}, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 String supplied = c.getString(0);
-                if (supplied != null && !supplied.trim().isEmpty()) name = supplied.replaceAll("[\\\\/:*?\\"<>|]", "_");
+                if (supplied != null && !supplied.trim().isEmpty()) name = supplied.replace("/", "_").replace("\\", "_").replace(":", "_").replace("*", "_").replace("?", "_").replace("\"", "_").replace("<", "_").replace(">", "_").replace("|", "_");
             }
         } catch (Exception ignored) { }
         if (Build.VERSION.SDK_INT < 29) {
