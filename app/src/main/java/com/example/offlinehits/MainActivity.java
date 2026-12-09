@@ -86,13 +86,13 @@ public class MainActivity extends Activity {
                     }
                     if(mp3==null){skipped++; addStatus("נמצאה רשומה אך אין בה קובץ MP3: " + title); continue;}
                     String url="https://archive.org/download/"+URLEncoder.encode(id,"UTF-8")+"/"+encodePath(mp3);
-                    String folder=containsHebrew(q)?"Music/OfflineHits/עברית":"Music/OfflineHits/English";
+                    String subfolder=containsHebrew(q)?"OfflineHits/עברית/":"OfflineHits/English/";
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url));
                     req.setTitle(title);
                     req.setDescription("OfflineHits — " + license);
                     req.setMimeType("audio/mpeg");
                     req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                    req.setDestinationInExternalPublicDir(folder, safeName(title)+".mp3");
+                    req.setDestinationInExternalPublicDir(Environment.DIRECTORY_MUSIC, subfolder+safeName(title)+".mp3");
                     long downloadId=((DownloadManager)getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(req);
                     queued++;
                     addStatus("נשלח למנהל ההורדות (מספר " + downloadId + "): " + title);
