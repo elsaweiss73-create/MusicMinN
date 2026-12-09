@@ -1,4 +1,4 @@
-name: Build OfflineHits APK
+name: Build OfflineHits Release APK
 on:
   push:
     branches: [ main ]
@@ -22,11 +22,11 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - name: Build debug APK
-        run: gradle assembleDebug
-      - name: Upload APK
+      - name: Build signed release APK
+        run: gradle assembleRelease
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: OfflineHits-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: OfflineHits-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
