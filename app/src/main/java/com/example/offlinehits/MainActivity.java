@@ -61,6 +61,11 @@ public class MainActivity extends Activity {
                 String q=raw.trim();
                 if(q.isEmpty()) continue;
                 addStatus("מחפש: " + q);
+                if(q.indexOf(" - ")<=0 || q.indexOf(" - ")>=q.length()-3) {
+                    skipped++;
+                    addStatus("דילוג — כדי למנוע הורדת קובץ שגוי, יש להזין גם שם שיר בפורמט: אמן - שם השיר");
+                    continue;
+                }
                 try {
                     JSONObject item=findItem(q);
                     if(item==null) { skipped++; addStatus("לא נמצאה התאמה אמינה לאמן/לשיר עם רישיון פתוח: " + q); continue; }
