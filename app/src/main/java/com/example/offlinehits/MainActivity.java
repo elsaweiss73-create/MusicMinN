@@ -6,8 +6,11 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
-import android.media.AudioAttributes;
-import android.media.MediaPlayer;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+import com.google.common.util.concurrent.ListenableFuture;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -30,13 +33,15 @@ public class MainActivity extends Activity {
     private LinearLayout list;
     private TextView nowPlaying, empty;
     private Button heButton, enButton, playButton;
-    private MediaPlayer player;
+    private MediaController player;
+    private ListenableFuture<MediaController> controllerFuture;
     private Uri currentUri;
     private String currentName = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         buildScreen();
+        connectPlaybackService();
         ensurePermissionAndLoad();
     }
 
@@ -214,61 +219,63 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void connectPlaybackService() {
+        SessionToken token = new SessionToken(this,
+                new android.content.ComponentName(this, PlaybackService.class));
+        controllerFuture = new MediaController.Builder(this, token).buildAsync();
+        controllerFuture.addListener(() -> {
+            try {
+                player = controllerFuture.get();
+                player.addListener(new Player.Listener() {
+                    @Override public void onIsPlayingChanged(boolean isPlaying) {
+                        playButton.setText(isPlaying ? "השהה" : "המשך");
+                    }
+                });
+            } catch (Exception e) {
+                Toast.makeText(this, "שירות הנגן לא זמין: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }, androidx.core.content.ContextCompat.getMainExecutor(this));
+    }
+
     private void play(Track track) {
-        stopPlayer();
-        try {
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
-            player.setDataSource(this, track.uri);
-            player.setOnPreparedListener(mp -> {
-                mp.start();
-                currentUri = track.uri;
-                currentName = track.title;
-                nowPlaying.setText("מתנגן עכשיו: " + currentName);
-                playButton.setText("השהה");
-            });
-            player.setOnCompletionListener(mp -> playButton.setText("נגן"));
-            player.setOnErrorListener((mp, what, extra) -> {
-                Toast.makeText(this, "לא ניתן לנגן את הקובץ הזה", Toast.LENGTH_LONG).show();
-                stopPlayer();
-                return true;
-            });
-            nowPlaying.setText("טוען: " + track.title);
-            player.prepareAsync();
-        } catch (Exception e) {
-            Toast.makeText(this, "שגיאה בניגון: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            stopPlayer();
+        currentUri = track.uri;
+        currentName = track.title;
+        nowPlaying.setText("טוען: " + currentName);
+        if (player == null) {
+            Toast.makeText(this, "הנגן מתחבר, נסה שוב בעוד רגע", Toast.LENGTH_SHORT).show();
+            return;
         }
+        player.setMediaItem(MediaItem.fromUri(track.uri));
+        player.prepare();
+        player.play();
+        nowPlaying.setText("מתנגן עכשיו: " + currentName);
+        playButton.setText("השהה");
     }
 
     private void togglePlayback() {
         if (player == null) {
-            if (currentUri != null) {
-                play(new Track(currentUri, currentName, ""));
-            } else Toast.makeText(this, "בחר שיר מהרשימה", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "הנגן עדיין מתחבר", Toast.LENGTH_SHORT).show();
             return;
         }
         if (player.isPlaying()) {
             player.pause();
             playButton.setText("המשך");
-        } else {
-            player.start();
+        } else if (player.getMediaItemCount() > 0) {
+            player.play();
             playButton.setText("השהה");
+        } else if (currentUri != null) {
+            play(new Track(currentUri, currentName, ""));
+        } else {
+            Toast.makeText(this, "בחר שיר מהרשימה", Toast.LENGTH_SHORT).show();
         }
     }
 
     private void stopPlayer() {
-        if (player != null) {
-            try { player.stop(); } catch (Exception ignored) { }
-            player.release();
-            player = null;
-        }
+        // Playback belongs to the foreground media service and continues when this screen closes.
     }
 
     @Override protected void onDestroy() {
-        stopPlayer();
+        if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
         super.onDestroy();
     }
 
