@@ -63,9 +63,9 @@ public class MainActivity extends Activity {
                 addStatus("מחפש: " + q);
                 try {
                     JSONObject item=findItem(q);
-                    if(item==null) { skipped++; addStatus("לא נמצאה הקלטה מתאימה עם רישיון פתוח: " + q); continue; }
+                    if(item==null) { skipped++; addStatus("לא נמצאה התאמה אמינה לאמן/לשיר עם רישיון פתוח: " + q); continue; }
                     String id=item.optString("identifier");
-                    String title=item.optString("title", q);
+                    String title=repairText(item.optString("title", q));
                     JSONObject meta=getJson("https://archive.org/metadata/"+URLEncoder.encode(id,"UTF-8"));
                     JSONObject m=meta.optJSONObject("metadata");
                     String license=m==null?"":m.optString("licenseurl","");
@@ -81,10 +81,11 @@ public class MainActivity extends Activity {
                         String name=file.optString("name","");
                         String format=file.optString("format","");
                         if(name.toLowerCase(Locale.ROOT).endsWith(".mp3") &&
+                           (format.toLowerCase(Locale.ROOT).contains("mp3") || format.toLowerCase(Locale.ROOT).contains("mpeg")) &&
                            !name.contains("_meta") && !name.contains("_files") &&
                            !file.optBoolean("private",false)) { mp3=name; break; }
                     }
-                    if(mp3==null){skipped++; addStatus("נמצאה רשומה אך אין בה קובץ MP3: " + title); continue;}
+                    if(mp3==null){skipped++; addStatus("נמצאה רשומה מתאימה אך אין בה קובץ MP3: " + title); continue;}
                     String url="https://archive.org/download/"+URLEncoder.encode(id,"UTF-8")+"/"+encodePath(mp3);
                     String subfolder=containsHebrew(q)?"OfflineHits/עברית/":"OfflineHits/English/";
                     DownloadManager.Request req=new DownloadManager.Request(Uri.parse(url));
@@ -111,37 +112,68 @@ public class MainActivity extends Activity {
     }
 
     private JSONObject findItem(String input) throws Exception {
-        String artist=input, track=input;
+        String artist=input, track="";
         int split=input.indexOf(" - ");
         if(split>0 && split<input.length()-3) {
             artist=input.substring(0,split).trim();
             track=input.substring(split+3).trim();
         }
         ArrayList<String> queries=new ArrayList<>();
-        if(!track.equals(input)) queries.add("title:\"" + escapeQuery(track) + "\" AND mediatype:audio AND licenseurl:http*");
-        queries.add("title:\"" + escapeQuery(input) + "\" AND mediatype:audio AND licenseurl:http*");
-        queries.add("creator:\"" + escapeQuery(artist) + "\" AND mediatype:audio AND licenseurl:http*");
+        if(!track.isEmpty()) queries.add("title:\"" + escapeQuery(track) + "\" AND mediatype:audio");
+        queries.add("creator:\"" + escapeQuery(artist) + "\" AND mediatype:audio");
         for(String query:queries) {
             String url="https://archive.org/advancedsearch.php?q="+URLEncoder.encode(query,"UTF-8")+
-                "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&rows=20&start=0&output=json";
+                "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&rows=100&start=0&output=json";
             JSONObject response=getJson(url).getJSONObject("response");
             JSONArray docs=response.optJSONArray("docs");
             if(docs==null) continue;
             for(int i=0;i<docs.length();i++) {
                 JSONObject d=docs.optJSONObject(i);
-                if(d!=null && !d.optString("identifier","").isEmpty()) return d;
+                if(d==null || d.optString("identifier","").isEmpty()) continue;
+                String creators=fieldText(d.opt("creator"));
+                String title=repairText(d.optString("title",""));
+                // Never accept a result just because it was the first search hit.
+                if(!containsNormalized(creators,artist)) continue;
+                if(!track.isEmpty() && !containsNormalized(title,track)) continue;
+                if(!hasOpenLicense(d.optString("licenseurl",""))) continue;
+                return d;
             }
         }
         return null;
     }
 
+    private boolean hasOpenLicense(String license) {
+        String low=license.toLowerCase(Locale.ROOT);
+        return low.contains("creativecommons.org") || low.contains("publicdomain");
+    }
+    private String fieldText(Object value) {
+        if(value==null || value==JSONObject.NULL) return "";
+        if(value instanceof JSONArray) {
+            JSONArray a=(JSONArray)value; StringBuilder b=new StringBuilder();
+            for(int i=0;i<a.length();i++) b.append(' ').append(a.optString(i,""));
+            return b.toString();
+        }
+        return String.valueOf(value);
+    }
+    private boolean containsNormalized(String haystack,String needle) {
+        String h=haystack.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+        String n=needle.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+        return !n.isEmpty() && (" "+h+" ").contains(" "+n+" ");
+    }
+    private String repairText(String s) {
+        if(s==null) return "";
+        if(s.contains("Ã") || s.contains("Â") || s.contains("â€")) {
+            try { return new String(s.getBytes("ISO-8859-1"),"UTF-8"); } catch(Exception ignored) {}
+        }
+        return s;
+    }
     private String escapeQuery(String s) {
         return s.replace("\\"," ").replace("\""," ").replace(":"," ");
     }
     private JSONObject getJson(String s) throws Exception {
         HttpURLConnection c=(HttpURLConnection)new URL(s).openConnection();
         c.setConnectTimeout(15000); c.setReadTimeout(25000);
-        c.setRequestProperty("User-Agent","OfflineHits/1.1");
+        c.setRequestProperty("User-Agent","OfflineHits/1.2");
         try(InputStream in=c.getInputStream(); ByteArrayOutputStream out=new ByteArrayOutputStream()){
             byte[] b=new byte[8192]; int n; while((n=in.read(b))!=-1) out.write(b,0,n);
             return new JSONObject(out.toString("UTF-8"));
