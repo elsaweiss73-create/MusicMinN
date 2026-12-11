@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
             player.play();
             playButton.setText("השהה");
         } else if (currentUri != null) {
-            play(new Track(currentUri, currentName, ""));
+            play(new Track(currentUri, currentName, "", currentName, ""));
         } else {
             Toast.makeText(this, "בחר שיר מהרשימה", Toast.LENGTH_SHORT).show();
         }
