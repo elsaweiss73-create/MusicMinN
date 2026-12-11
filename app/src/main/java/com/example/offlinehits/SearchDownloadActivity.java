@@ -35,11 +35,11 @@ public class SearchDownloadActivity extends Activity {
         title.setGravity(Gravity.CENTER);
         root.addView(title);
         TextView hint = new TextView(this);
-        hint.setText("כתוב אמן ושם שיר, לדוגמה: Adele - Hello. יוצגו רק תוצאות עם רישיון פתוח מאומת; בחר תוצאה כדי להוריד.");
+        hint.setText("כתוב שם אמן או חלק משם השיר. אפשר גם לשלב ביניהם. יוצגו תוצאות עם רישיון פתוח; בחר תוצאה כדי להוריד.");
         root.addView(hint);
         queryInput = new EditText(this);
         queryInput.setSingleLine(true);
-        queryInput.setHint("Artist - Song");
+        queryInput.setHint("שם אמן או חלק משם השיר");
         root.addView(queryInput);
         searchButton = new Button(this);
         searchButton.setText("חפש");
@@ -58,13 +58,10 @@ public class SearchDownloadActivity extends Activity {
 
     private void search() {
         String query = queryInput.getText().toString().trim();
-        int split = query.indexOf(" - ");
-        if (split <= 0 || split >= query.length() - 3) {
-            Toast.makeText(this, "יש להזין בפורמט: אמן - שם השיר", Toast.LENGTH_LONG).show();
+        if (query.isEmpty()) {
+            Toast.makeText(this, "הזן שם אמן או חלק משם השיר", Toast.LENGTH_LONG).show();
             return;
         }
-        String artist = query.substring(0, split).trim();
-        String song = query.substring(split + 3).trim();
         searchButton.setEnabled(false);
         results.removeAllViews();
         matches.clear();
@@ -73,7 +70,7 @@ public class SearchDownloadActivity extends Activity {
             ArrayList<JSONObject> found = new ArrayList<>();
             String error = null;
             try {
-                String q = "title:\"" + escape(song) + "\" AND mediatype:audio";
+                String q = "(" + escape(query) + ") AND mediatype:audio";
                 String url = "https://archive.org/advancedsearch.php?q=" + URLEncoder.encode(q, "UTF-8")
                     + "&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=licenseurl&rows=100&output=json";
                 JSONObject response = getJson(url).getJSONObject("response");
@@ -83,7 +80,7 @@ public class SearchDownloadActivity extends Activity {
                     if (item == null) continue;
                     String title = item.optString("title", "");
                     String creators = fieldText(item.opt("creator"));
-                    if (!containsNormalized(title, song) || !containsNormalized(creators, artist)) continue;
+                    if (!containsNormalized(title, query) && !containsNormalized(creators, query)) continue;
                     if (!hasOpenLicense(item.optString("licenseurl", ""))) continue;
                     found.add(item);
                 }
@@ -105,23 +102,23 @@ public class SearchDownloadActivity extends Activity {
                     Button b = new Button(this);
                     b.setGravity(Gravity.CENTER_VERTICAL);
                     b.setText(name + "\n" + creator + "\nרישיון: " + item.optString("licenseurl"));
-                    b.setOnClickListener(v -> confirmDownload(item, artist));
+                    b.setOnClickListener(v -> confirmDownload(item));
                     results.addView(b, new LinearLayout.LayoutParams(-1, -2));
                 }
             });
         }).start();
     }
 
-    private void confirmDownload(JSONObject item, String artist) {
+    private void confirmDownload(JSONObject item) {
         new AlertDialog.Builder(this).setTitle("הורדת הקלטה")
             .setMessage(item.optString("title") + "\nיוצר: " + fieldText(item.opt("creator"))
                 + "\nרישיון: " + item.optString("licenseurl")
                 + "\n\nהקובץ יישמר בתיקיית OfflineHits המתאימה. להמשיך?")
-            .setPositiveButton("הורד", (d, w) -> download(item, artist))
+            .setPositiveButton("הורד", (d, w) -> download(item))
             .setNegativeButton("ביטול", null).show();
     }
 
-    private void download(JSONObject item, String artist) {
+    private void download(JSONObject item) {
         status.setText("בודק קובץ להורדה...");
         new Thread(() -> {
             String message;
@@ -129,8 +126,7 @@ public class SearchDownloadActivity extends Activity {
                 String id = item.optString("identifier");
                 JSONObject metadata = getJson("https://archive.org/metadata/" + URLEncoder.encode(id, "UTF-8"));
                 JSONObject meta = metadata.optJSONObject("metadata");
-                if (meta == null || !hasOpenLicense(meta.optString("licenseurl", "")) ||
-                    !creatorIsExact(meta.opt("creator"), artist)) throw new Exception("פרטי היוצר או הרישיון לא אומתו. ההורדה בוטלה.");
+                if (meta == null || !hasOpenLicense(meta.optString("licenseurl", ""))) throw new Exception("הרישיון לא אומת. ההורדה בוטלה.");
                 JSONArray files = metadata.optJSONArray("files");
                 String mp3 = null;
                 if (files != null) for (int i = 0; i < files.length(); i++) {
@@ -145,7 +141,8 @@ public class SearchDownloadActivity extends Activity {
                 }
                 if (mp3 == null) throw new Exception("לא נמצא קובץ MP3 ציבורי בתוצאה.");
                 String downloadUrl = "https://archive.org/download/" + URLEncoder.encode(id, "UTF-8") + "/" + encodePath(mp3);
-                String folder = containsHebrew(artist) ? "OfflineHits/עברית/" : "OfflineHits/English/";
+                String creatorName = fieldText(meta.opt("creator"));
+                String folder = containsHebrew(creatorName) ? "OfflineHits/עברית/" : "OfflineHits/English/";
                 DownloadManager.Request request = new DownloadManager.Request(Uri.parse(downloadUrl));
                 request.setTitle(item.optString("title", "שיר"));
                 request.setDescription("OfflineHits — הורדה ממקור בעל רישיון פתוח");
