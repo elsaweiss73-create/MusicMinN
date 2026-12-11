@@ -2,6 +2,7 @@ package com.example.offlinehits;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -27,6 +28,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 41;
     private static final int REQ_IMPORT = 42;
+    private static final int REQ_DELETE = 43;
     private static final String HEBREW = "Music/OfflineHits/עברית/";
     private static final String ENGLISH = "Music/OfflineHits/English/";
     private boolean hebrew = true;
@@ -70,6 +72,11 @@ public class MainActivity extends Activity {
         root.addView(tabs);
         heButton.setOnClickListener(v -> { hebrew = true; refreshLibrary(); });
         enButton.setOnClickListener(v -> { hebrew = false; refreshLibrary(); });
+
+        Button downloadButton = new Button(this);
+        downloadButton.setText("חפש והורד שירים");
+        root.addView(downloadButton);
+        downloadButton.setOnClickListener(v -> startActivity(new Intent(this, SearchDownloadActivity.class)));
 
         Button importButton = new Button(this);
         importButton.setText("הוסף שירים מהמכשיר");
@@ -120,7 +127,7 @@ public class MainActivity extends Activity {
     private void refreshLibrary() {
         updateTabStyle();
         list.removeAllViews();
-        ArrayList<Track> tracks = new ArrayList<>();
+        java.util.LinkedHashMap<String, ArrayList<Track>> groups = new java.util.LinkedHashMap<>();
         Uri collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         String[] projection = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME,
                 MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
@@ -138,20 +145,62 @@ public class MainActivity extends Activity {
                 String rel = Build.VERSION.SDK_INT >= 29 ? c.getString(4) : "";
                 if (Build.VERSION.SDK_INT < 29 || (rel != null && rel.startsWith(path))) {
                     Uri uri = Uri.withAppendedPath(collection, String.valueOf(id));
-                    tracks.add(new Track(uri, title == null || title.isEmpty() ? display : title,
-                            artist == null ? "" : artist));
+                    String shownTitle = title == null || title.isEmpty() ? display : title;
+                    String shownArtist = artist == null ? "" : artist;
+                    Track track = new Track(uri, shownTitle, shownArtist, display, rel == null ? path : rel);
+                    String key = normalizeKey(shownTitle) + "|" + normalizeKey(shownArtist);
+                    groups.computeIfAbsent(key, k -> new ArrayList<>()).add(track);
                 }
             }
         } catch (Exception e) {
             Toast.makeText(this, "לא הצלחתי לקרוא את הספרייה: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
-        empty.setVisibility(tracks.isEmpty() ? View.VISIBLE : View.GONE);
-        for (Track track : tracks) {
+        empty.setVisibility(groups.isEmpty() ? View.VISIBLE : View.GONE);
+        for (ArrayList<Track> group : groups.values()) {
+            Track first = group.get(0);
             Button item = new Button(this);
             item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setText(track.title + (track.artist.isEmpty() ? "" : "\n" + track.artist));
-            item.setOnClickListener(v -> play(track));
+            String label = first.title + (first.artist.isEmpty() ? "" : "\n" + first.artist);
+            if (group.size() > 1) label += "\n(" + group.size() + " עותקים — לחץ לפרטים)";
+            item.setText(label);
+            item.setOnClickListener(v -> { if (group.size() == 1) play(first); else showCopies(group); });
             list.addView(item, new LinearLayout.LayoutParams(-1, -2));
+        }
+    }
+
+    private String normalizeKey(String value) {
+        return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim().replaceAll("\\s+", " ");
+    }
+
+    private void showCopies(ArrayList<Track> copies) {
+        String[] labels = new String[copies.size()];
+        for (int i = 0; i < copies.size(); i++) {
+            Track t = copies.get(i);
+            labels[i] = t.fileName + "\n" + t.path;
+        }
+        new AlertDialog.Builder(this).setTitle("נמצאו " + copies.size() + " עותקים")
+            .setItems(labels, (dialog, which) -> {
+                Track selected = copies.get(which);
+                new AlertDialog.Builder(this).setTitle(selected.fileName)
+                    .setMessage("מיקום: " + selected.path)
+                    .setPositiveButton("נגן", (d, w) -> play(selected))
+                    .setNegativeButton("מחק עותק", (d, w) -> deleteCopy(selected))
+                    .setNeutralButton("סגור", null).show();
+            }).setNegativeButton("סגור", null).show();
+    }
+
+    private void deleteCopy(Track track) {
+        try {
+            int deleted = getContentResolver().delete(track.uri, null, null);
+            if (deleted > 0) { Toast.makeText(this, "העותק נמחק", Toast.LENGTH_SHORT).show(); refreshLibrary(); }
+            else Toast.makeText(this, "לא ניתן למחוק את הקובץ", Toast.LENGTH_LONG).show();
+        } catch (SecurityException e) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    android.app.PendingIntent request = MediaStore.createDeleteRequest(getContentResolver(), java.util.Collections.singletonList(track.uri));
+                    startIntentSenderForResult(request.getIntentSender(), REQ_DELETE, null, 0, 0, 0);
+                } catch (Exception ex) { Toast.makeText(this, "לא ניתן לבקש אישור מחיקה: " + ex.getMessage(), Toast.LENGTH_LONG).show(); }
+            } else Toast.makeText(this, "אין הרשאה למחוק את הקובץ", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -168,20 +217,6 @@ public class MainActivity extends Activity {
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(intent, REQ_IMPORT);
-    }
-
-    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_IMPORT || resultCode != RESULT_OK || data == null) return;
-        int copied = 0;
-        if (data.getClipData() != null) {
-            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
-                Uri uri = data.getClipData().getItemAt(i).getUri();
-                if (copyIntoLibrary(uri)) copied++;
-            }
-        } else if (data.getData() != null && copyIntoLibrary(data.getData())) copied++;
-        Toast.makeText(this, "נוספו " + copied + " קבצים לספריית " + (hebrew ? "עברית" : "English"), Toast.LENGTH_LONG).show();
-        refreshLibrary();
     }
 
     private boolean copyIntoLibrary(Uri source) {
@@ -279,8 +314,24 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_DELETE) refreshLibrary();
+        else if (requestCode == REQ_IMPORT) handleImportResult(resultCode, data);
+    }
+
+    private void handleImportResult(int resultCode, Intent data) {
+        if (resultCode != RESULT_OK || data == null) return;
+        int copied = 0;
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) if (copyIntoLibrary(data.getClipData().getItemAt(i).getUri())) copied++;
+        } else if (data.getData() != null && copyIntoLibrary(data.getData())) copied++;
+        Toast.makeText(this, "נוספו " + copied + " קבצים לספריית " + (hebrew ? "עברית" : "English"), Toast.LENGTH_LONG).show();
+        refreshLibrary();
+    }
+
     private static class Track {
-        final Uri uri; final String title; final String artist;
-        Track(Uri u, String t, String a) { uri=u; title=t; artist=a; }
+        final Uri uri; final String title; final String artist; final String fileName; final String path;
+        Track(Uri u, String t, String a, String f, String p) { uri=u; title=t; artist=a; fileName=f; path=p; }
     }
 }
