@@ -29,8 +29,8 @@ public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 41;
     private static final int REQ_IMPORT = 42;
     private static final int REQ_DELETE = 43;
-    private static final String HEBREW = "Music/OfflineHits/עברית/";
-    private static final String ENGLISH = "Music/OfflineHits/English/";
+    private static final String HEBREW = "Download/OfflineHits/עברית/";
+    private static final String ENGLISH = "Download/OfflineHits/English/";
     private boolean hebrew = true;
     private LinearLayout list;
     private TextView nowPlaying, empty;
