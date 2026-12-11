@@ -31,6 +31,8 @@ public class MainActivity extends Activity {
     private static final int REQ_DELETE = 43;
     private static final String HEBREW = "Download/OfflineHits/עברית/";
     private static final String ENGLISH = "Download/OfflineHits/English/";
+    private static final String LEGACY_HEBREW = "Music/OfflineHits/עברית/";
+    private static final String LEGACY_ENGLISH = "Music/OfflineHits/English/";
     private boolean hebrew = true;
     private LinearLayout list;
     private TextView nowPlaying, empty;
@@ -133,8 +135,9 @@ public class MainActivity extends Activity {
                 MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
                 MediaStore.Audio.Media.RELATIVE_PATH};
         String path = hebrew ? HEBREW : ENGLISH;
-        String selection = Build.VERSION.SDK_INT >= 29 ? MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?" : null;
-        String[] args = selection == null ? null : new String[]{path + "%"};
+        String legacyPath = hebrew ? LEGACY_HEBREW : LEGACY_ENGLISH;
+        String selection = Build.VERSION.SDK_INT >= 29 ? MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ? OR " + MediaStore.Audio.Media.RELATIVE_PATH + " LIKE ?" : null;
+        String[] args = selection == null ? null : new String[]{path + "%", legacyPath + "%"};
         try (Cursor c = getContentResolver().query(collection, projection, selection, args,
                 MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")) {
             if (c != null) while (c.moveToNext()) {
@@ -143,7 +146,7 @@ public class MainActivity extends Activity {
                 String title = c.getString(2);
                 String artist = c.getString(3);
                 String rel = Build.VERSION.SDK_INT >= 29 ? c.getString(4) : "";
-                if (Build.VERSION.SDK_INT < 29 || (rel != null && rel.startsWith(path))) {
+                if (Build.VERSION.SDK_INT < 29 || (rel != null && (rel.startsWith(path) || rel.startsWith(legacyPath)))) {
                     Uri uri = Uri.withAppendedPath(collection, String.valueOf(id));
                     String shownTitle = title == null || title.isEmpty() ? display : title;
                     String shownArtist = artist == null ? "" : artist;
